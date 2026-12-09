@@ -377,8 +377,10 @@ function telHref(s){const d=String(s||'').replace(/[^\d+]/g,'');return d?'tel:'+
 function waHref(s){let d=String(s||'').replace(/\D/g,'');if(d.length===9&&d[0]==='9')d='56'+d;return d.length>=11?'https://wa.me/'+d:'';}
 /* ---------- seguimiento de cambios por fecha ---------- */
 const BULK_IMPORT_TS=1796846496674; // carga inicial desde el Excel (9 dic 2026): no cuenta como modificación
+// ventanas de mantenimiento (correcciones masivas de datos) que no cuentan como modificación de los proyectos
+const MAINT_TS=[[BULK_IMPORT_TS-5000,BULK_IMPORT_TS],[1796850589000,1796850591000]];
 const sinceMs=()=>{if(!ui.since)return 0;const d=new Date(ui.since+'T00:00:00');return isNaN(d)?0:d.getTime();};
-const realTs=t=>(t&&!(t>=BULK_IMPORT_TS-5000&&t<=BULK_IMPORT_TS))?t:0;
+const realTs=t=>(t&&!MAINT_TS.some(([a,b])=>t>=a&&t<=b))?t:0;
 function lastActivity(p){
   let m=realTs(p.createdAt);
   for(const n of live(p.notes))m=Math.max(m,realTs(n.at));
