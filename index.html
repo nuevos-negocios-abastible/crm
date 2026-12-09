@@ -171,6 +171,10 @@ code{background:var(--surface-2);border-radius:4px;padding:1px 5px;font-size:12.
 .note-item{border-left:3px solid var(--accent);background:var(--surface-2);border-radius:0 8px 8px 0;padding:8px 10px;margin-bottom:8px;white-space:pre-wrap}
 .note-item.log{border-left-color:var(--border-2);background:none;padding:3px 10px;color:var(--text-2);font-size:12.5px}
 .note-meta{font-size:11.5px;color:var(--text-3);margin-bottom:2px}
+.ccard{margin-top:12px;border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:var(--surface-2)}
+.ccard-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ccard-n{font-weight:600}
+.ccard-r{display:flex;gap:16px;flex-wrap:wrap;margin-top:6px;font-size:13px}
 .progress{height:6px;background:var(--surface-3);border-radius:4px;overflow:hidden;flex:1;max-width:160px}
 .progress>div{height:100%;background:var(--ok)}
 /* Modal */
@@ -218,6 +222,7 @@ code{background:var(--surface-2);border-radius:4px;padding:1px 5px;font-size:12.
         <input id="fq" type="search" placeholder="Buscar proyecto, cliente…" aria-label="Buscar">
         <select id="fowner" aria-label="Responsable"></select>
         <select id="fline" aria-label="Línea de negocio"></select>
+        <select id="forigin" aria-label="Origen"></select>
         <label class="chk" id="fclosedWrap"><input type="checkbox" id="fclosed"> Mostrar cerrados</label>
       </div>
       <div class="spacer"></div>
@@ -244,7 +249,7 @@ code{background:var(--surface-2);border-radius:4px;padding:1px 5px;font-size:12.
 const PALETTE=['#257de0','#f47230','#00b894','#f2a600','#ee7fac','#008a17','#6a4ce2','#ec4647'];
 const KEY='crm.db.v1', GHKEY='crm.github.v1', MEKEY='crm.me.v1', UIKEY='crm.ui.v1';
 const ACT_TYPES={llamada:['📞','Llamada'],reunion:['👥','Reunión'],visita:['📍','Visita técnica'],correo:['✉️','Correo'],tarea:['✔️','Tarea']};
-const LOST_REASONS=['Precio','Competencia','Sin presupuesto','Proyecto postergado','No factible técnicamente','Sin respuesta del cliente','Otro'];
+const LOST_REASONS=['Sin respuesta','Sin cobertura','Postergó decisión','Financiamiento','No factible técnicamente','Eligió competencia','Precio','Otro'];
 const MESES=['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
 
 /* ---------- utilidades ---------- */
@@ -275,8 +280,8 @@ function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('on');
 function baseSettings(){
   const t=now();
   const users=[['u1','Daniel G.'],['u2','Miembro 2'],['u3','Miembro 3']].map(([id,name],i)=>({id,name,color:PALETTE[i],updatedAt:t}));
-  const stages=[['s1','Prospecto',10,'open'],['s2','Calificado',25,'open'],['s3','Visita técnica',40,'open'],['s4','Propuesta enviada',60,'open'],['s5','Negociación',80,'open'],['s6','Ganado',100,'won'],['s7','Perdido',0,'lost']].map(([id,name,prob,type],i)=>({id,name,prob,type,order:i,updatedAt:t}));
-  const lines=['Solar FV','Bombas de calor','Electromovilidad','Generación distribuida','GLP industrial','Eficiencia energética'].map((name,i)=>({id:'l'+(i+1),name,color:PALETTE[i],order:i,updatedAt:t}));
+  const stages=[['e1','Nuevo prospecto',5,'open'],['e2','Propuesta 0 enviada',10,'open'],['e3','Re-llamado realizado',15,'open'],['e4','Cuentas de luz recibidas',25,'open'],['e5','Propuesta 1 enviada',40,'open'],['e6','Visita técnica realizada',55,'open'],['e7','Negociación (P2 enviada)',70,'open'],['esb','Stand By',10,'open'],['e8','Ganado',100,'won'],['e9','Perdido',0,'lost']].map(([id,name,prob,type],i)=>({id,name,prob,type,order:i,updatedAt:t}));
+  const lines=[['l1','Solar FV'],['l3','Electromovilidad']].map(([id,name],i)=>({id,name,color:PALETTE[i*2],order:i,updatedAt:t}));
   return {name:'CRM Nuevos Negocios',uf:40000,usd:950,users,stages,lines,updatedAt:t};
 }
 function blankDb(settings){return {version:1,settings:settings||baseSettings(),projects:[],accounts:[],contacts:[],activities:[]};}
@@ -312,6 +317,8 @@ function demoDb(){
     AC('t7','p1','visita','Visita técnica techumbre',-8,'u1',true)
   ];
   db.projects[0].notes.push({id:'p1n1',at:t-3*day,by:'u1',type:'note',text:'Cliente pide comparar con oferta de la competencia. Ojo con plazo de conexión.',updatedAt:t});
+  const SM={s1:'e1',s2:'e3',s3:'e6',s4:'e5',s5:'e7',s6:'e8',s7:'e9'};
+  for(const p of db.projects){p.stage=SM[p.stage]||p.stage;if(p.line!=='l3')p.line='l1';p.origin='Ejemplo';}
   return db;
 }
 function normalize(d){
@@ -325,7 +332,7 @@ function normalize(d){
 /* ---------- estado ---------- */
 let db=null, me=ls.get(MEKEY)||'', dirty=false, pendingRender=false, dragId=null;
 let gh=null; try{gh=JSON.parse(ls.get(GHKEY)||'null')}catch(e){gh=null}
-let ui=Object.assign({view:'pipeline',q:'',owner:'',line:'',showClosed:true,sort:{k:'closeDate',d:1},acc:null,showDone:false},(()=>{try{return JSON.parse(ls.get(UIKEY)||'{}')}catch(e){return {}}})());
+let ui=Object.assign({view:'pipeline',q:'',owner:'',line:'',origin:'',showClosed:true,sort:{k:'closeDate',d:1},acc:null,showDone:false},(()=>{try{return JSON.parse(ls.get(UIKEY)||'{}')}catch(e){return {}}})());
 ui.open=null;
 const sync$={busy:false,queued:false,last:null,err:null,timer:null};
 
@@ -353,10 +360,16 @@ function saveLocal(){ls.set(KEY,JSON.stringify(db));}
 function commit(mode='all'){saveLocal();dirty=true;scheduleSync();if(mode==='all')render();else if(mode==='view')renderView();updateShell();}
 
 function matchQ(text){if(!ui.q)return true;const q=ui.q.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');return String(text).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').includes(q);}
+const contactOf=id=>{const c=find(db.contacts,id);return c&&!c.deleted?c:null;};
+const origins=()=>[...new Set(live(db.projects).map(p=>(p.origin||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'));
+const fkwp=n=>n?nf2.format(n)+' kWp':'';
+function telHref(s){const d=String(s||'').replace(/[^\d+]/g,'');return d?'tel:'+d:'';}
+function waHref(s){let d=String(s||'').replace(/\D/g,'');if(d.length===9&&d[0]==='9')d='56'+d;return d.length>=11?'https://wa.me/'+d:'';}
 function filtered(){
-  return live(db.projects).filter(p=>(!ui.owner||p.owner===ui.owner)&&(!ui.line||p.line===ui.line)&&
-    matchQ([p.title,accOf(p.accountId)?.name,p.description,(p.tags||[]).join(' ')].join(' ')));
+  return live(db.projects).filter(p=>(!ui.owner||p.owner===ui.owner)&&(!ui.line||p.line===ui.line)&&(!ui.origin||(p.origin||'')===ui.origin)&&
+    matchQ(projText(p)));
 }
+function projText(p){const c=contactOf(p.contactId);return [p.title,accOf(p.accountId)?.name,p.description,p.origin,(p.tags||[]).join(' '),c?.name,c?.email,c?.phone].join(' ');}
 
 /* ---------- piezas de UI ---------- */
 function avatar(u,size){if(!u)return '<span class="av" style="background:var(--surface-3);color:var(--text-2)">?</span>';return `<span class="av" title="${esc(u.name)}" style="background:${u.color};color:${ink(u.color)}${size?`;width:${size}px;height:${size}px`:''}">${esc(initials(u.name))}</span>`;}
@@ -397,13 +410,16 @@ function updateShell(){
   if(document.activeElement!==$('#fq'))$('#fq').value=ui.q;
   $('#fowner').innerHTML=userOpts(ui.owner,'Todos los responsables');
   $('#fline').innerHTML=lineOpts(ui.line,'Todas las líneas');
+  const ors=origins();if(ui.origin&&!ors.includes(ui.origin))ors.push(ui.origin);
+  $('#forigin').innerHTML='<option value="">Todos los orígenes</option>'+ors.map(o=>`<option value="${esc(o)}" ${o===ui.origin?'selected':''}>${esc(o)}</option>`).join('');
   $('#fclosed').checked=ui.showClosed;
   $('#filters').style.display=['ajustes','clientes'].includes(ui.view)?'none':'';
   $('#fline').style.display=ui.view==='actividades'?'none':'';
+  $('#forigin').style.display=ui.view==='actividades'?'none':'';
   $('#fclosedWrap').style.display=ui.view==='pipeline'?'':'none';
-  if(ui.view==='clientes'){$('#filters').style.display='';$('#fowner').style.display='none';$('#fline').style.display='none';}else $('#fowner').style.display='';
+  if(ui.view==='clientes'){$('#filters').style.display='';$('#fowner').style.display='none';$('#fline').style.display='none';$('#forigin').style.display='none';}else $('#fowner').style.display='';
   updateSyncBadge();
-  ls.set(UIKEY,JSON.stringify({view:ui.view,q:ui.q,owner:ui.owner,line:ui.line,showClosed:ui.showClosed,sort:ui.sort,acc:ui.acc,showDone:ui.showDone}));
+  ls.set(UIKEY,JSON.stringify({view:ui.view,q:ui.q,owner:ui.owner,line:ui.line,origin:ui.origin,showClosed:ui.showClosed,sort:ui.sort,acc:ui.acc,showDone:ui.showDone}));
 }
 function renderView(){const v=$('#view');const st=v.scrollTop,sl=v.scrollLeft,cs=$$('.col-body').map(c=>c.scrollTop);v.innerHTML=VIEWS[ui.view][2]();v.scrollTop=st;v.scrollLeft=sl;$$('.col-body').forEach((c,i)=>{if(cs[i])c.scrollTop=cs[i];});}
 function render(){pendingRender=false;updateShell();renderView();renderDrawer();}
@@ -428,6 +444,8 @@ function renderPanel(){
   const rate=(wonY.length+lostY.length)?Math.round(wonY.length/(wonY.length+lostY.length)*100)+' %':'—';
   const byStage=stages().filter(s=>s.type==='open').map(s=>{const it=open.filter(p=>p.stage===s.id);return {label:s.name,v:sum(it,toCLP),sub:`(${it.length})`,tip:`${s.name}: ${money(sum(it,toCLP))} · ponderado ${money(sum(it,weighted))} · ${it.length} proyecto(s)`};});
   const byLine=lines().map(l=>{const it=open.filter(p=>p.line===l.id);return {label:l.name,v:sum(it,toCLP),dot:l.color,color:l.color,sub:`(${it.length})`,tip:`${l.name}: ${money(sum(it,toCLP))} · ${it.length} proyecto(s)`};}).filter(r=>r.v>0||r.sub!=='(0)');
+  const oc={};ps.forEach(p=>{const o=p.origin||'Sin origen';(oc[o]=oc[o]||{n:0,open:0,won:0,v:0});oc[o].n++;if(isOpen(p)){oc[o].open++;oc[o].v+=toCLP(p);}if(stageOf(p).type==='won')oc[o].won++;});
+  const byOrigin=Object.entries(oc).sort((a,b)=>b[1].n-a[1].n).map(([k,x])=>({label:k,v:x.n,sub:`(${x.open} ab.)`,tip:`${k}: ${x.n} proyecto(s) · ${x.open} abiertos (${mshort(x.v)}) · ${x.won} ganados`}));
   const reasons={};lost.forEach(p=>{const r=(p.lostReason||'Sin motivo').split(':')[0];reasons[r]=(reasons[r]||0)+1;});
   const upcoming=open.filter(p=>p.closeDate&&p.closeDate<=addDays(today(),60)).sort((a,b)=>a.closeDate.localeCompare(b.closeDate)).slice(0,8);
   const team=users().map(u=>{const o=open.filter(p=>p.owner===u.id);return `<tr data-act="filterOwner" data-v="${u.id}"><td><span style="display:inline-flex;gap:8px;align-items:center">${avatar(u)}${esc(u.name)}</span></td><td class="num">${o.length}</td><td class="num">${mshort(sum(o,toCLP))}</td><td class="num">${mshort(sum(o,weighted))}</td><td class="num">${mshort(sum(wonY.filter(p=>p.owner===u.id),toCLP))}</td><td class="num">${(()=>{const n=overdue.filter(a=>a.owner===u.id).length;return n?`<span class="pill bad">⚠ ${n}</span>`:'0';})()}</td></tr>`;}).join('');
@@ -445,6 +463,7 @@ function renderPanel(){
     <div class="box"><h3>Pipeline abierto por línea de negocio (CLP)</h3>${bars(byLine)}</div>
     <div class="box" style="grid-column:1/-1"><h3>Equipo</h3><div class="tbl-wrap" style="border:0"><table><thead><tr><th>Responsable</th><th class="num">Abiertos</th><th class="num">Pipeline</th><th class="num">Ponderado</th><th class="num">Ganado ${Y}</th><th class="num">Act. vencidas</th></tr></thead><tbody>${team}</tbody></table></div></div>
     <div class="box"><h3>Cierres estimados próximos 60 días</h3>${upcoming.length?upcoming.map(p=>`<div class="list-row" data-act="open" data-id="${p.id}"><div style="flex:1;min-width:0"><div style="font-weight:600">${esc(p.title)}</div><div class="muted small">${esc(accOf(p.accountId)?.name||'Sin cliente')} · ${esc(stageOf(p).name)}</div></div><div style="text-align:right"><div class="money">${mshort(toCLP(p))}</div><div class="small ${p.closeDate<today()?'':'muted'}" ${p.closeDate<today()?'style="color:var(--bad)"':''}>${p.closeDate<today()?'⚠ ':''}${fdate(p.closeDate)}</div></div>${avatar(userOf(p.owner))}</div>`).join(''):'<div class="muted small">Nada en los próximos 60 días.</div>'}</div>
+    <div class="box"><h3>Proyectos por origen</h3>${bars(byOrigin,{fmt:n=>String(n)})}</div>
     <div class="box"><h3>Motivos de pérdida</h3>${bars(Object.entries(reasons).sort((a,b)=>b[1]-a[1]).map(([k,v])=>({label:k,v,tip:`${k}: ${v} proyecto(s)`})),{fmt:n=>String(n),color:'var(--text-3)'})}</div>
   </div>`;
 }
@@ -454,9 +473,9 @@ function card(p){
   const a=accOf(p.accountId), l=lineOf(p.line), u=userOf(p.owner), na=nextAct(p), ck=live(p.checklist), done=ck.filter(x=>x.done).length;
   return `<div class="card" draggable="true" data-id="${p.id}" data-act="open">
     <div class="card-t">${esc(p.title)}</div>
-    ${a?`<div class="card-a">${esc(a.name)}</div>`:''}
-    <div class="card-row"><span class="money">${mshort(toCLP(p))}</span>${p.currency!=='CLP'&&p.value?`<span class="muted small">${nf2.format(p.value)} ${p.currency}</span>`:''}<span class="grow"></span>${stars(p.priority)}</div>
-    <div class="card-row">${chip(l)}</div>
+    ${a&&a.name.trim().toLowerCase()!==p.title.trim().toLowerCase()?`<div class="card-a">${esc(a.name)}</div>`:''}
+    <div class="card-row">${toCLP(p)?`<span class="money">${mshort(toCLP(p))}</span>`:'<span class="muted small">Sin monto</span>'}${p.currency!=='CLP'&&p.value?`<span class="muted small">${nf2.format(p.value)} ${p.currency}</span>`:''}${p.kwp?`<span class="muted small">· ${fkwp(p.kwp)}</span>`:''}<span class="grow"></span>${stars(p.priority)}</div>
+    <div class="card-row">${chip(l)}${p.origin?`<span class="chip" title="Origen">↳ ${esc(p.origin)}</span>`:''}</div>
     <div class="card-row">${na?dueBadge(na):(isOpen(p)?'<span class="pill warn small" title="Sin próxima actividad planificada">⚠ Sin actividad</span>':'')}${ck.length?`<span class="pill small" title="Checklist">☑ ${done}/${ck.length}</span>`:''}<span class="grow"></span>${avatar(u)}</div>
   </div>`;
 }
@@ -481,7 +500,9 @@ const COLS=[
   {k:'account',l:'Cliente',v:p=>(accOf(p.accountId)?.name||'').toLowerCase()},
   {k:'stage',l:'Etapa',v:p=>stageOf(p).order},
   {k:'line',l:'Línea',v:p=>lineOf(p.line)?.name||''},
+  {k:'origin',l:'Origen',v:p=>(p.origin||'').toLowerCase()},
   {k:'owner',l:'Responsable',v:p=>userName(p.owner)},
+  {k:'kwp',l:'kWp',num:1,v:p=>+p.kwp||0},
   {k:'value',l:'Valor (CLP)',num:1,v:toCLP},
   {k:'prob',l:'Prob.',num:1,v:probOf},
   {k:'weighted',l:'Ponderado',num:1,v:weighted},
@@ -489,7 +510,7 @@ const COLS=[
   {k:'next',l:'Próx. actividad',v:p=>nextAct(p)?.due||'9999'}
 ];
 function renderTable(){
-  const c=COLS.find(c=>c.k===ui.sort.k)||COLS[8], d=ui.sort.d||1;
+  const c=COLS.find(c=>c.k===ui.sort.k)||COLS.find(c=>c.k==='closeDate'), d=ui.sort.d||1;
   const ps=filtered().sort((a,b)=>{const x=c.v(a),y=c.v(b);return (x>y?1:x<y?-1:0)*d;});
   const tot=ps.reduce((s,p)=>s+toCLP(p),0), tw=ps.filter(isOpen).reduce((s,p)=>s+weighted(p),0);
   return `<div class="toolbar"><span class="muted">${ps.length} proyecto(s)</span><span class="grow"></span><button class="btn sm" data-act="csv">⬇ Exportar CSV</button></div>
@@ -499,14 +520,16 @@ function renderTable(){
     <td>${esc(accOf(p.accountId)?.name||'—')}</td>
     <td><span class="pill ${s.type==='won'?'ok':s.type==='lost'?'bad':''}">${s.type==='won'?'✓ ':s.type==='lost'?'✕ ':''}${esc(s.name)}</span></td>
     <td>${chip(lineOf(p.line))||'—'}</td>
+    <td>${esc(p.origin||'—')}</td>
     <td><span style="display:inline-flex;gap:6px;align-items:center">${avatar(userOf(p.owner))}${esc(userName(p.owner))}</span></td>
+    <td class="num">${p.kwp?nf2.format(p.kwp):'—'}</td>
     <td class="num">${money(toCLP(p))}${p.currency!=='CLP'?`<div class="muted small">${nf2.format(p.value||0)} ${p.currency}</div>`:''}</td>
     <td class="num">${probOf(p)}%</td>
     <td class="num">${isOpen(p)?money(weighted(p)):'—'}</td>
     <td>${fdate(p.closeDate)}</td>
     <td>${nextAct(p)?dueBadge(nextAct(p)):(isOpen(p)?'<span class="pill warn small">⚠ Sin actividad</span>':'—')}</td>
-  </tr>`;}).join('')||`<tr><td colspan="10" class="empty">Sin resultados.</td></tr>`}</tbody>
-  <tfoot><tr><td colspan="5">Total</td><td class="num">${money(tot)}</td><td></td><td class="num">${money(tw)}</td><td colspan="2"></td></tr></tfoot></table></div>`;
+  </tr>`;}).join('')||`<tr><td colspan="12" class="empty">Sin resultados.</td></tr>`}</tbody>
+  <tfoot><tr><td colspan="7">Total</td><td class="num">${money(tot)}</td><td></td><td class="num">${money(tw)}</td><td colspan="2"></td></tr></tfoot></table></div>`;
 }
 
 /* ---------- vista: actividades ---------- */
@@ -616,6 +639,14 @@ function renderSettings(){
 }
 
 /* ---------- drawer de proyecto ---------- */
+function contactCard(p){
+  const c=contactOf(p.contactId);
+  if(!c)return p.accountId?`<div class="ccard muted small">Sin contacto asignado. Elige uno en «Contacto» o crea uno nuevo.</div>`:'';
+  const tel=telHref(c.phone), wa=waHref(c.phone);
+  return `<div class="ccard"><div class="ccard-h"><span class="ccard-n">👤 ${esc(c.name)}</span>${c.role?`<span class="muted small">${esc(c.role)}</span>`:''}<span class="grow"></span><button class="btn sm" data-act="editContact" data-id="${c.id}">✎ Editar contacto</button></div>
+    <div class="ccard-r">${c.phone?`<span>📞 ${tel?`<a href="${tel}">${esc(c.phone)}</a>`:esc(c.phone)}${wa?` · <a href="${wa}" target="_blank" rel="noopener">WhatsApp</a>`:''}</span>`:'<span class="muted">📞 sin teléfono</span>'}
+    ${c.email?`<span>✉️ <a href="mailto:${esc(c.email)}">${esc(c.email)}</a></span>`:'<span class="muted">✉️ sin email</span>'}</div></div>`;
+}
 function renderDrawer(){
   const el=$('#drawer'), p=ui.open?projOf(ui.open):null;
   if(!p){el.classList.remove('on');$('#backdrop').classList.remove('on');el.innerHTML='';return;}
@@ -635,11 +666,15 @@ function renderDrawer(){
       <label class="fld"><span>Contacto</span><select data-pf="contactId" ${a?'':'disabled'}><option value="">—</option>${cs.map(c=>`<option value="${c.id}" ${c.id===p.contactId?'selected':''}>${esc(c.name)}${c.role?' · '+esc(c.role):''}</option>`).join('')}${a?'<option value="__new">+ Nuevo contacto…</option>':''}</select></label>
       <label class="fld"><span>Responsable</span><select data-pf="owner">${userOpts(p.owner,'—')}</select></label>
       <label class="fld"><span>Línea de negocio</span><select data-pf="line">${lineOpts(p.line,'—')}</select></label>
+      <label class="fld"><span>Origen</span><input type="text" data-pf="origin" list="dl-origin" value="${esc(p.origin||'')}" placeholder="Ej: Prospección, Web Pyme…"></label>
+      <label class="fld"><span>Potencia (kWp)</span><input type="text" inputmode="decimal" data-pf="kwp" value="${p.kwp?nf2.format(p.kwp):''}" placeholder="—"></label>
       <label class="fld"><span>Valor</span><div style="display:flex;gap:6px"><input type="text" inputmode="decimal" data-pf="value" value="${nf2.format(p.value||0)}" style="flex:1;min-width:0"><select data-pf="currency" style="width:78px">${curOpts(p.currency)}</select></div></label>
       <label class="fld"><span>Probabilidad % <span class="muted">(etapa: ${s.prob}%)</span></span><input type="number" min="0" max="100" data-pf="prob" value="${p.prob??''}" placeholder="${s.prob}"></label>
       <label class="fld"><span>Cierre estimado</span><input type="date" data-pf="closeDate" value="${esc(p.closeDate||'')}"></label>
       <div class="fld"><span>Prioridad</span><div>${stars(p.priority,true)}</div></div>
     </div>
+    <datalist id="dl-origin">${origins().map(o=>`<option value="${esc(o)}">`).join('')}</datalist>
+    ${contactCard(p)}
     <div class="note" style="margin-top:10px">Equivale a <b>${money(toCLP(p))}</b>${isOpen(p)?` · ponderado <b>${money(weighted(p))}</b>`:''}${p.closedAt?` · cerrado el ${fdate(p.closedAt)}`:''}</div>
     ${s.type==='lost'?`<label class="fld" style="margin-top:10px"><span>Motivo de pérdida</span><input type="text" data-pf="lostReason" value="${esc(p.lostReason||'')}"></label>`:''}
     <label class="fld" style="margin-top:10px"><span>Etiquetas (separadas por coma)</span><input type="text" data-pf="tags" value="${esc((p.tags||[]).join(', '))}" placeholder="cliente libre, licitación, …"></label>
@@ -669,6 +704,8 @@ function setPF(p,f,v){
   if(f==='accountId'&&v==='__new'){accountModal(null,acc=>{p.accountId=acc.id;p.contactId='';touch(p);commit();});renderDrawer();return;}
   if(f==='contactId'&&v==='__new'){contactModal(null,p.accountId,c=>{p.contactId=c.id;touch(p);commit();});renderDrawer();return;}
   if(f==='value')v=parseNum(v);
+  if(f==='kwp')v=parseNum(v)||null;
+  if(f==='origin')v=v.trim();
   if(f==='prob')v=v===''?null:Math.max(0,Math.min(100,+v||0));
   if(f==='tags')v=v.split(',').map(x=>x.trim()).filter(Boolean);
   if(f==='title'&&!v.trim()){renderDrawer();return;}
@@ -677,8 +714,9 @@ function setPF(p,f,v){
   if(f==='accountId')p.contactId='';
   if(f==='owner')log(p,`reasignó el proyecto a ${userName(v)}`);
   if(f==='value'||f==='currency')log(p,`cambió el valor a ${nf2.format(p.value||0)} ${p.currency}`);
+  if(f==='origin')log(p,`cambió el origen a «${v||'—'}»`);
   touch(p);
-  const structural=['accountId','currency','value','prob'].includes(f);
+  const structural=['accountId','contactId','currency','value','prob','kwp'].includes(f);
   commit('view');
   if(structural)renderDrawer();
 }
@@ -712,16 +750,23 @@ function projectModal(preset={}){
     ${F('Cliente existente',`<select name="accountId">${accOpts(preset.acc||'',false)}</select>`)}
     ${F('…o nuevo cliente','<input type="text" name="newAcc" placeholder="Nombre de la empresa">')}
     ${F('Línea de negocio',`<select name="line">${lineOpts(preset.line||ui.line||lines()[0]?.id)}</select>`)}
+    ${F('Origen',`<input type="text" name="origin" list="dl-origin-new" placeholder="Ej: Prospección, Web Pyme…"><datalist id="dl-origin-new">${origins().map(o=>`<option value="${esc(o)}">`).join('')}</datalist>`)}
     ${F('Responsable',`<select name="owner">${userOpts(me)}</select>`)}
-    ${F('Valor','<input type="text" name="value" inputmode="decimal" placeholder="0">')}
-    ${F('Moneda',`<select name="currency">${curOpts('UF')}</select>`)}
     ${F('Etapa',`<select name="stage">${stageOpts(preset.stage||stages()[0]?.id)}</select>`)}
+    ${F('Valor','<input type="text" name="value" inputmode="decimal" placeholder="0">')}
+    ${F('Moneda',`<select name="currency">${curOpts('CLP')}</select>`)}
+    ${F('Potencia (kWp)','<input type="text" name="kwp" inputmode="decimal" placeholder="—">')}
     ${F('Cierre estimado',`<input type="date" name="closeDate" value="${addDays(today(),60)}">`)}
+    ${F('Contacto (nombre)','<input type="text" name="cName" placeholder="Nombre de la persona">')}
+    ${F('Teléfono','<input type="tel" name="cPhone" placeholder="+56 9 …">')}
+    ${F('Email','<input type="email" name="cEmail" placeholder="correo@empresa.cl">')}
   </div>`,onOk:d=>{
     let accountId=d.accountId;
     if(d.newAcc&&d.newAcc.trim()){const a=touch({id:uid(),name:d.newAcc.trim(),rut:'',industry:'',city:'',notes:'',createdAt:now()});db.accounts.push(a);accountId=a.id;}
+    let contactId='';
+    if(d.cName&&d.cName.trim()){const c=touch({id:uid(),accountId,name:d.cName.trim(),role:'',email:(d.cEmail||'').trim(),phone:(d.cPhone||'').trim(),createdAt:now()});db.contacts.push(c);contactId=c.id;}
     const st=find(S().stages,d.stage);
-    const p=touch({id:uid(),title:d.title.trim(),accountId,contactId:'',stage:d.stage,value:parseNum(d.value),currency:d.currency,prob:null,owner:d.owner,line:d.line,closeDate:d.closeDate,priority:0,tags:[],description:'',lostReason:'',closedAt:st&&st.type!=='open'?today():null,checklist:[],notes:[],createdAt:now()});
+    const p=touch({id:uid(),title:d.title.trim(),accountId,contactId,stage:d.stage,value:parseNum(d.value),currency:d.currency,prob:null,owner:d.owner,line:d.line,origin:(d.origin||'').trim(),kwp:parseNum(d.kwp)||null,closeDate:d.closeDate,priority:0,tags:[],description:'',lostReason:'',closedAt:st&&st.type!=='open'?today():null,checklist:[],notes:[],createdAt:now()});
     log(p,'creó el proyecto');db.projects.push(p);ui.open=p.id;commit();
   }});
 }
@@ -826,9 +871,9 @@ const ACT={
     for(const k of ['projects','accounts','contacts','activities'])live(db[k]).forEach(r=>{r.deleted=true;touch(r);});ui.open=null;commit();toast('Datos vaciados');}
 };
 function exportCsv(){
-  const head=['Proyecto','Cliente','Etapa','Línea','Responsable','Valor','Moneda','Valor CLP','Probabilidad %','Ponderado CLP','Cierre estimado','Próxima actividad','Fecha próx. actividad','Motivo pérdida','Etiquetas'];
+  const head=['Proyecto','Cliente','Etapa','Línea','Origen','Responsable','Contacto','Teléfono','Email','Potencia kWp','Valor','Moneda','Valor CLP','Probabilidad %','Ponderado CLP','Cierre estimado','Próxima actividad','Fecha próx. actividad','Motivo pérdida','Etiquetas'];
   const q=v=>{v=String(v??'');return /[;"\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
-  const rows=filtered().map(p=>{const n=nextAct(p);return [p.title,accOf(p.accountId)?.name||'',stageOf(p).name,lineOf(p.line)?.name||'',userName(p.owner),String(p.value||0).replace('.',','),p.currency,Math.round(toCLP(p)),probOf(p),Math.round(weighted(p)),p.closeDate||'',n?.title||'',n?.due||'',p.lostReason||'',(p.tags||[]).join(', ')];});
+  const rows=filtered().map(p=>{const n=nextAct(p);const c=contactOf(p.contactId);return [p.title,accOf(p.accountId)?.name||'',stageOf(p).name,lineOf(p.line)?.name||'',p.origin||'',userName(p.owner),c?.name||'',c?.phone||'',c?.email||'',String(p.kwp||'').replace('.',','),String(p.value||0).replace('.',','),p.currency,Math.round(toCLP(p)),probOf(p),Math.round(weighted(p)),p.closeDate||'',n?.title||'',n?.due||'',p.lostReason||'',(p.tags||[]).join(', ')];});
   download(`crm-proyectos-${today()}.csv`,'﻿'+[head,...rows].map(r=>r.map(q).join(';')).join('\r\n'),'text/csv;charset=utf-8');
 }
 
@@ -874,7 +919,10 @@ function mergeColl(a=[],b=[],deep){
 function mergeDb(a,b){
   if(!a)return b;if(!b)return a;
   const sa=a.settings,sb=b.settings, sw=(sa.updatedAt||0)>=(sb.updatedAt||0)?sa:sb;
-  return {version:1,
+  const KNOWN=['version','settings','projects','accounts','contacts','activities'], extra={};
+  for(const k of new Set([...Object.keys(a),...Object.keys(b)])){if(KNOWN.includes(k))continue;const x=a[k],y=b[k];
+    extra[k]=(Array.isArray(x)||Array.isArray(y))?mergeColl(Array.isArray(x)?x:[],Array.isArray(y)?y:[]):(x!==undefined?x:y);}
+  return {...extra,version:1,
     settings:{...sw,users:mergeColl(sa.users,sb.users),stages:mergeColl(sa.stages,sb.stages),lines:mergeColl(sa.lines,sb.lines)},
     projects:mergeColl(a.projects,b.projects,(w,o)=>({...w,notes:mergeColl(w.notes,o.notes),checklist:mergeColl(w.checklist,o.checklist)})),
     accounts:mergeColl(a.accounts,b.accounts),contacts:mergeColl(a.contacts,b.contacts),activities:mergeColl(a.activities,b.activities)};
@@ -954,6 +1002,7 @@ function wire(){
     if(t.id==='meSel'){if(t.value){me=t.value;ls.set(MEKEY,me);render();}return;}
     if(t.id==='fowner'){ui.owner=t.value;render();return;}
     if(t.id==='fline'){ui.line=t.value;render();return;}
+    if(t.id==='forigin'){ui.origin=t.value;render();return;}
     if(t.id==='fclosed'){ui.showClosed=t.checked;render();return;}
     if(t.id==='importFile'&&t.files[0]){const r=new FileReader();r.onload=()=>{try{const d=normalize(JSON.parse(r.result));if(!d.settings||!Array.isArray(d.projects))throw 0;db=normalize(mergeDb(db,d));commit();toast(`Importado: ${live(d.projects).length} proyectos combinados`);}catch(err){toast('⚠ Archivo no válido');}t.value='';};r.readAsText(t.files[0]);}
   });
