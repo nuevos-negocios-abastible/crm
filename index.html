@@ -286,12 +286,13 @@ function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('on');
 
 /* ---------- datos iniciales ---------- */
 function baseSettings(){
-  const t=now();
+  const t=1; // valores por defecto: marca de tiempo mínima para que nunca pisen datos reales al combinar
   const users=[['u1','Daniel G.'],['u2','Miembro 2'],['u3','Miembro 3']].map(([id,name],i)=>({id,name,color:PALETTE[i],updatedAt:t}));
   const stages=[['e1','Nuevo prospecto',5,'open'],['e2','Propuesta 0 enviada',10,'open'],['e3','Re-llamado realizado',15,'open'],['e4','Cuentas de luz recibidas',25,'open'],['e5','Propuesta 1 enviada',40,'open'],['e6','Visita técnica realizada',55,'open'],['e7','Negociación (P2 enviada)',70,'open'],['esb','Stand By',10,'open'],['e8','Ganado',100,'won'],['e9','Perdido',0,'lost']].map(([id,name,prob,type],i)=>({id,name,prob,type,order:i,updatedAt:t}));
   const lines=[['l1','Solar FV'],['l3','Electromovilidad']].map(([id,name],i)=>({id,name,color:PALETTE[i*2],order:i,updatedAt:t}));
   return {name:'CRM Nuevos Negocios',uf:40000,usd:950,users,stages,lines,updatedAt:t};
 }
+function oldStamp(o){if(Array.isArray(o))o.forEach(oldStamp);else if(o&&typeof o==='object'){if('updatedAt' in o)o.updatedAt=1;Object.values(o).forEach(oldStamp);}return o;}
 function blankDb(settings){return {version:1,settings:settings||baseSettings(),projects:[],accounts:[],contacts:[],activities:[]};}
 function demoDb(){
   const db=blankDb(), t=now(), T=today(), day=864e5;
@@ -327,6 +328,7 @@ function demoDb(){
   db.projects[0].notes.push({id:'p1n1',at:t-3*day,by:'u1',type:'note',text:'Cliente pide comparar con oferta de la competencia. Ojo con plazo de conexión.',updatedAt:t});
   const SM={s1:'e1',s2:'e3',s3:'e6',s4:'e5',s5:'e7',s6:'e8',s7:'e9'};
   for(const p of db.projects){p.stage=SM[p.stage]||p.stage;if(p.line!=='l3')p.line='l1';p.origin='Ejemplo';}
+  oldStamp(db); // ejemplos con marca mínima: nunca pisan datos reales al combinar
   return db;
 }
 function normalize(d){
@@ -1029,10 +1031,8 @@ async function ghConnect(){
   try{
     const rem=await ghGet();
     if(rem.exists){
-      const c=await ask(`El repositorio ya tiene datos del CRM (${live(rem.db.projects).length} proyectos). ¿Qué hacemos con los datos de este navegador?`,[
-        {v:'remote',l:'Usar los datos del repositorio (recomendado)',primary:true},{v:'merge',l:'Combinar ambos (sube lo de este navegador)'},{v:null,l:'Cancelar'}]);
-      if(!c){gh=prev;return;}
-      db=c==='merge'?normalize(mergeDb(db,rem.db)):rem.db;
+      // Siempre se usan los datos del equipo (sin opción de combinar, para no pisar datos con información local)
+      db=rem.db;
     }else{
       const c=await ask('El archivo todavía no existe en el repositorio. ¿Con qué datos lo creamos?',[
         {v:'blank',l:'CRM en blanco (mantiene equipo, etapas y líneas)',primary:true},{v:'current',l:'Con los datos actuales de este navegador'},{v:null,l:'Cancelar'}]);
