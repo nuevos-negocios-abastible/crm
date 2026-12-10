@@ -307,6 +307,7 @@ function baseSettings(){
 }
 function oldStamp(o){if(Array.isArray(o))o.forEach(oldStamp);else if(o&&typeof o==='object'){if('updatedAt' in o)o.updatedAt=1;Object.values(o).forEach(oldStamp);}return o;}
 function nextUserColor(){const used=new Set(live((db&&db.settings&&db.settings.users)||[]).map(u=>String(u.color||'').toLowerCase()));return PALETTE.find(c=>!used.has(c.toLowerCase()))||PALETTE[live(db.settings.users).length%PALETTE.length];}
+function planText(a){const l=(ACT_TYPES[a.type]||['','actividad'])[1];return `planificó: ${l.toLowerCase()}${a.title&&a.title!==l?` «${a.title}»`:''} para el ${fdate(a.due)}`;}
 function blankDb(settings){return {version:1,settings:settings||baseSettings(),projects:[],accounts:[],contacts:[],activities:[]};}
 function demoDb(){
   const db=blankDb(), t=now(), T=today(), day=864e5;
@@ -817,7 +818,7 @@ function renderDrawer(){
 
     <div class="sec"><h4>Actividades <span class="muted small">${acts.filter(x=>!x.done).length} pendiente(s)</span></h4>
       ${acts.map(x=>actRow(x,false)).join('')||'<div class="muted small">Sin actividades. Planifica la próxima acción.</div>'}
-      <div class="addrow"><select id="na-type" style="width:150px">${typeOpts('llamada')}</select><input type="text" id="na-title" placeholder="Próxima acción…"><input type="date" id="na-due" value="${addDays(today(),2)}"><select id="na-owner" style="width:140px">${userOpts(p.owner||me)}</select><button class="btn" data-act="addActInline">Agregar</button></div>
+      <div class="addrow"><select id="na-type" style="width:150px">${typeOpts('llamada')}</select><input type="text" id="na-title" placeholder="Detalle (opcional)"><input type="date" id="na-due" value="${addDays(today(),2)}"><select id="na-owner" style="width:140px">${userOpts(p.owner||me)}</select><button class="btn" data-act="addActInline">Agregar</button></div>
     </div>
 
     <div class="sec"><h4>Checklist ${ck.length?`<span class="muted small">${ckDone}/${ck.length}</span><div class="progress"><div style="width:${ck.length?ckDone/ck.length*100:0}%"></div></div>`:''}</h4>
@@ -940,12 +941,12 @@ function activityModal(a,projectId){
   modal({title:a?'Editar actividad':'Nueva actividad',body:`<div class="form-grid">
     ${F('Tipo',`<select name="type">${typeOpts(a?.type||'llamada')}</select>`)}
     ${F('Fecha',`<input type="date" name="due" value="${esc(a?.due||addDays(today(),1))}">`)}
-    ${F('Descripción *',`<input type="text" name="title" required value="${esc(a?.title||'')}" placeholder="Ej: Llamar para confirmar visita">`,true)}
+    ${F('Detalle (opcional)',`<input type="text" name="title" value="${esc(a?.title||'')}" placeholder="Si lo dejas vacío, queda con el nombre del tipo (ej: Llamada)">`,true)}
     ${F('Proyecto',`<select name="projectId"><option value="">— Sin proyecto —</option>${ps.map(p=>`<option value="${p.id}" ${p.id===(a?.projectId||projectId)?'selected':''}>${esc(p.title)}${accOf(p.accountId)?' · '+esc(accOf(p.accountId).name):''}</option>`).join('')}</select>`,true)}
     ${F('Responsable',`<select name="owner">${userOpts(a?.owner||me)}</select>`)}
   </div>`,onOk:d=>{
-    const x=a||{id:uid(),done:false,doneAt:null,createdAt:now()};Object.assign(x,{type:d.type,due:d.due,title:d.title.trim(),projectId:d.projectId,owner:d.owner});touch(x);
-    if(!a){db.activities.push(x);const p=projOf(x.projectId);if(p){log(p,`planificó: ${ACT_TYPES[x.type][1].toLowerCase()} «${x.title}» para el ${fdate(x.due)}`);touch(p);}}
+    const x=a||{id:uid(),done:false,doneAt:null,createdAt:now()};Object.assign(x,{type:d.type,due:d.due,title:(d.title||'').trim()||(ACT_TYPES[d.type]||['','Actividad'])[1],projectId:d.projectId,owner:d.owner});touch(x);
+    if(!a){db.activities.push(x);const p=projOf(x.projectId);if(p){log(p,planText(x));touch(p);}}
     commit();
   }});
 }
@@ -981,9 +982,9 @@ const ACT={
   setStage(el){const p=projOf(ui.open);if(p)moveStage(p,el.dataset.v);},
   prio(el){const p=projOf(ui.open);if(!p)return;p.priority=+el.dataset.v;touch(p);commit();},
   async delProject(){const p=projOf(ui.open);if(!p)return;if(!await confirmBox(`¿Eliminar «${p.title}» y sus actividades?`))return;p.deleted=true;touch(p);live(db.activities).filter(a=>a.projectId===p.id).forEach(a=>{a.deleted=true;touch(a);});ui.open=null;commit();toast('Proyecto eliminado');},
-  addActInline(){const p=projOf(ui.open);const t=$('#na-title').value.trim();if(!p)return;if(!t){$('#na-title').focus();return;}
+  addActInline(){const p=projOf(ui.open);if(!p)return;const t=$('#na-title').value.trim()||(ACT_TYPES[$('#na-type').value]||['','Actividad'])[1];
     const a=touch({id:uid(),projectId:p.id,type:$('#na-type').value,title:t,due:$('#na-due').value,owner:$('#na-owner').value,done:false,doneAt:null,createdAt:now()});
-    db.activities.push(a);log(p,`planificó: ${ACT_TYPES[a.type][1].toLowerCase()} «${t}» para el ${fdate(a.due)}`);touch(p);commit();},
+    db.activities.push(a);log(p,planText(a));touch(p);commit();},
   toggleAct(el){const a=find(db.activities,el.dataset.id);if(!a)return;a.done=!a.done;a.doneAt=a.done?now():null;touch(a);const p=projOf(a.projectId);if(p&&a.done){log(p,`completó «${a.title}»`);touch(p);}commit();
     if(a.done&&p&&isOpen(p)&&!nextAct(p))toast('Listo. Este proyecto ya no tiene próxima actividad: planifica una.');},
   editAct(el){activityModal(find(db.activities,el.dataset.id));},
