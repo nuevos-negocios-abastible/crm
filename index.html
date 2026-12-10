@@ -60,6 +60,16 @@ input[type=text],input[type=search],input[type=number],input[type=date],input[ty
 textarea{resize:vertical;min-height:70px;width:100%}
 input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 #fq{width:220px}
+select.on{border-color:var(--accent);background:var(--accent-soft)}
+.kpi-x{font-size:12px;color:var(--text-2);margin-top:8px;border-top:1px dashed var(--border);padding-top:6px;display:grid;grid-template-columns:1fr auto;gap:2px 10px;font-variant-numeric:tabular-nums}
+.kpi-x b{color:var(--text);font-weight:600}
+.kpi-x .sep{grid-column:1/-1;height:4px}
+.kpis.k4{grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
+.pbar{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:12px;font-size:13px}
+.pbar input{width:76px;min-height:30px;padding:3px 7px}
+.bar-row[data-act]{cursor:pointer}.bar-row[data-act]:hover{background:var(--surface-2)}
+.olist{display:flex;flex-direction:column;gap:2px;max-height:52vh;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:6px 10px}
+.olist label{display:flex;gap:8px;align-items:center;padding:4px 0;cursor:pointer}
 .btn{border:1px solid var(--border-2);background:var(--surface);border-radius:8px;padding:6px 12px;min-height:34px;cursor:pointer;white-space:nowrap}
 .btn:hover{background:var(--surface-2)}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
@@ -230,6 +240,7 @@ code{background:var(--surface-2);border-radius:4px;padding:1px 5px;font-size:12.
         <select id="fowner" aria-label="Responsable"></select>
         <select id="fline" aria-label="Línea de negocio"></select>
         <select id="forigin" aria-label="Origen"></select>
+        <select id="freason" aria-label="Motivo de cierre"></select>
         <span class="since" id="sinceWrap" title="Muestra solo proyectos nuevos o con movimiento desde esta fecha"><span class="muted small">Desde</span><input type="date" id="fsince" aria-label="Con movimiento desde"><select id="fsincemode" aria-label="Tipo de movimiento"><option value="all">Nuevos o con cambios</option><option value="new">Solo nuevos</option><option value="stage">Cambiaron de etapa</option></select><button class="icon-btn" id="fsinceclr" data-act="clearSince" title="Quitar filtro de fecha">✕</button></span>
         <label class="chk" id="fclosedWrap"><input type="checkbox" id="fclosed"> Mostrar cerrados</label>
       </div>
@@ -258,6 +269,8 @@ const PALETTE=['#257de0','#f47230','#00b894','#f2a600','#ee7fac','#008a17','#6a4
 const KEY='crm.db.v1', GHKEY='crm.github.v1', MEKEY='crm.me.v1', UIKEY='crm.ui.v1';
 const ACT_TYPES={llamada:['📞','Llamada'],reunion:['👥','Reunión'],visita:['📍','Visita técnica'],correo:['✉️','Correo'],tarea:['✔️','Tarea']};
 const LOST_REASONS=['Sin respuesta','Sin cobertura','Postergó decisión','Financiamiento','No factible técnicamente','Eligió competencia','Precio','Otro'];
+const WON_REASONS=['Precio competitivo','Financiamiento / Leasing','Confianza en Abastible','Propuesta técnica','Rapidez de respuesta','Otro'];
+const NONCART_DEFAULT=['edifica','fechipan','food service','geist','rodrigo','fabrizio']; // orígenes no carterizados por defecto
 const MESES=['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
 
 /* ---------- utilidades ---------- */
@@ -333,7 +346,7 @@ function demoDb(){
 }
 function normalize(d){
   d.version=1;d.settings=d.settings||baseSettings();
-  for(const k of ['users','stages','lines'])d.settings[k]=d.settings[k]||[];
+  for(const k of ['users','stages','lines','origins','reasons'])d.settings[k]=d.settings[k]||[];
   for(const k of ['projects','accounts','contacts','activities'])d[k]=d[k]||[];
   for(const p of d.projects){p.notes=p.notes||[];p.checklist=p.checklist||[];p.tags=p.tags||[];p.currency=p.currency||'CLP';}
   return d;
@@ -342,7 +355,7 @@ function normalize(d){
 /* ---------- estado ---------- */
 let db=null, me=ls.get(MEKEY)||'', dirty=false, pendingRender=false, dragId=null;
 let gh=null; try{gh=JSON.parse(ls.get(GHKEY)||'null')}catch(e){gh=null}
-let ui=Object.assign({view:'pipeline',q:'',owner:'',line:'',origin:'',since:'',sinceMode:'all',showClosed:true,sort:{k:'closeDate',d:1},acc:null,showDone:false},(()=>{try{return JSON.parse(ls.get(UIKEY)||'{}')}catch(e){return {}}})());
+let ui=Object.assign({view:'pipeline',q:'',owner:'',line:'',origin:'',reason:'',probMin:40,kwpThr:200,since:'',sinceMode:'all',showClosed:true,sort:{k:'closeDate',d:1},acc:null,showDone:false},(()=>{try{return JSON.parse(ls.get(UIKEY)||'{}')}catch(e){return {}}})());
 ui.open=null;
 const sync$={busy:false,queued:false,last:null,err:null,timer:null};
 
@@ -375,6 +388,33 @@ const origins=()=>[...new Set(live(db.projects).map(p=>(p.origin||'').trim()).fi
 const fkwp=n=>n?nf2.format(n)+' kWp':'';
 function telHref(s){const d=String(s||'').replace(/[^\d+]/g,'');return d?'tel:'+d:'';}
 function waHref(s){let d=String(s||'').replace(/\D/g,'');if(d.length===9&&d[0]==='9')d='56'+d;return d.length>=11?'https://wa.me/'+d:'';}
+/* ---------- orígenes carterizados ---------- */
+const slug=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+const originRec=name=>find(S().origins||[],'o_'+slug(name));
+function originCart(name){const n=String(name||'').trim();if(!n)return false;const r=originRec(n);if(r&&!r.deleted)return !!r.cart;return !NONCART_DEFAULT.includes(n.toLowerCase());}
+function setOriginCart(name,cart){const n=String(name||'').trim();if(!n)return;S().origins=S().origins||[];let r=originRec(n);
+  if(!r){r={id:'o_'+slug(n),name:n};S().origins.push(r);}r.cart=!!cart;r.deleted=false;touch(r);}
+const isCart=p=>originCart(p.origin);
+function allOrigins(){return [...new Set([...origins(),...live(S().origins||[]).map(o=>o.name)])].sort((a,b)=>a.localeCompare(b,'es'));}
+/* ---------- motivos de cierre (pérdida / ganado) ---------- */
+const reasonField=k=>k==='won'?'wonReason':'lostReason';
+const reasonKey=(p,k)=>String(p[reasonField(k)]||'').split(':')[0].trim()||'Sin motivo';
+function reasonList(kind){
+  const recs=(S().reasons||[]).filter(r=>r.kind===kind), del=new Set(recs.filter(r=>r.deleted).map(r=>r.name));
+  const out=[];const add=n=>{n=String(n||'').trim();if(n&&n!=='Sin motivo'&&!del.has(n)&&!out.includes(n))out.push(n);};
+  (kind==='won'?WON_REASONS:LOST_REASONS).forEach(add);
+  live(recs).sort((a,b)=>(a.order||0)-(b.order||0)).forEach(r=>add(r.name));
+  live(db.projects).filter(p=>stageOf(p).type===kind).forEach(p=>{const k=reasonKey(p,kind);if(k!=='Sin motivo')add(k);});
+  return out;
+}
+function setReason(kind,name,deleted){S().reasons=S().reasons||[];const id='r_'+kind+'_'+slug(name);let r=find(S().reasons,id);
+  if(!r){r={id,kind,name,order:reasonList(kind).length};S().reasons.push(r);}r.deleted=!!deleted;touch(r);}
+/* ---------- segmentos del panel ---------- */
+const probMin=()=>Math.max(0,Math.min(100,+ui.probMin||0));
+const kwpThr=()=>Math.max(0,+ui.kwpThr||0);
+const big=p=>(+p.kwp||0)>=kwpThr()&&(+p.kwp||0)>0;
+const small=p=>(+p.kwp||0)>0&&(+p.kwp||0)<kwpThr();
+
 /* ---------- seguimiento de cambios por fecha ---------- */
 const BULK_IMPORT_TS=1796846496674; // carga inicial desde el Excel (9 dic 2026): no cuenta como modificación
 // ventanas de mantenimiento (correcciones masivas de datos) que no cuentan como modificación de los proyectos
@@ -424,8 +464,9 @@ function sinceBar(ps){
 }
 function filtered(){
   return live(db.projects).filter(p=>(!ui.owner||p.owner===ui.owner)&&(!ui.line||p.line===ui.line)&&(!ui.origin||(p.origin||'')===ui.origin)&&
-    matchQ(projText(p))&&sinceOk(p));
+    matchQ(projText(p))&&sinceOk(p)&&reasonOk(p));
 }
+function reasonOk(p){if(!ui.reason)return true;const i=ui.reason.indexOf(':'),k=ui.reason.slice(0,i),n=ui.reason.slice(i+1);return stageOf(p).type===k&&reasonKey(p,k)===n;}
 function projText(p){const c=contactOf(p.contactId);return [p.title,accOf(p.accountId)?.name,p.description,p.origin,(p.tags||[]).join(' '),c?.name,c?.email,c?.phone].join(' ');}
 
 /* ---------- piezas de UI ---------- */
@@ -473,6 +514,10 @@ function updateShell(){
   $('#filters').style.display=['ajustes','clientes'].includes(ui.view)?'none':'';
   $('#fline').style.display=ui.view==='actividades'?'none':'';
   $('#forigin').style.display=ui.view==='actividades'?'none':'';
+  {const cnt=k=>{const c={};live(db.projects).filter(p=>stageOf(p).type===k).forEach(p=>{const r=reasonKey(p,k);c[r]=(c[r]||0)+1;});return c;};
+   const og=(k,lab)=>{const c=cnt(k);const names=[...new Set([...reasonList(k),...Object.keys(c)])];return `<optgroup label="${lab}">${names.map(n=>`<option value="${esc(k+':'+n)}" ${ui.reason===k+':'+n?'selected':''}>${esc(n)} (${c[n]||0})</option>`).join('')}</optgroup>`;};
+   $('#freason').innerHTML=`<option value="">Todos los motivos</option>${og('lost','Motivo de pérdida')}${og('won','Motivo de ganado')}`;
+   $('#freason').style.display=['pipeline','proyectos','panel'].includes(ui.view)?'':'none';$('#freason').classList.toggle('on',!!ui.reason);}
   $('#fclosedWrap').style.display=ui.view==='pipeline'?'':'none';
   $('#sinceWrap').style.display=['pipeline','proyectos','panel'].includes(ui.view)?'':'none';
   $('#sinceWrap').classList.toggle('on',!!ui.since);
@@ -480,7 +525,7 @@ function updateShell(){
   $('#fsincemode').value=ui.sinceMode||'all';$('#fsincemode').style.display=ui.since?'':'none';$('#fsinceclr').style.display=ui.since?'':'none';
   if(ui.view==='clientes'){$('#filters').style.display='';$('#fowner').style.display='none';$('#fline').style.display='none';$('#forigin').style.display='none';}else $('#fowner').style.display='';
   updateSyncBadge();
-  ls.set(UIKEY,JSON.stringify({view:ui.view,q:ui.q,owner:ui.owner,line:ui.line,origin:ui.origin,since:ui.since,sinceMode:ui.sinceMode,showClosed:ui.showClosed,sort:ui.sort,acc:ui.acc,showDone:ui.showDone}));
+  ls.set(UIKEY,JSON.stringify({view:ui.view,q:ui.q,owner:ui.owner,line:ui.line,origin:ui.origin,reason:ui.reason,probMin:ui.probMin,kwpThr:ui.kwpThr,since:ui.since,sinceMode:ui.sinceMode,showClosed:ui.showClosed,sort:ui.sort,acc:ui.acc,showDone:ui.showDone}));
 }
 function renderView(){const v=$('#view');const st=v.scrollTop,sl=v.scrollLeft,cs=$$('.col-body').map(c=>c.scrollTop);v.innerHTML=VIEWS[ui.view][2]();v.scrollTop=st;v.scrollLeft=sl;$$('.col-body').forEach((c,i)=>{if(cs[i])c.scrollTop=cs[i];});}
 function render(){pendingRender=false;updateShell();renderView();renderDrawer();}
@@ -492,8 +537,9 @@ function kpi(l,v,s){return `<div class="kpi"><div class="kpi-l">${l}</div><div c
 function bars(rows,{fmt=mshort,color='var(--accent)'}={}){
   if(!rows.length)return '<div class="muted small">Sin datos.</div>';
   const max=Math.max(1,...rows.map(r=>r.v));
-  return `<div class="bars">${rows.map(r=>`<div class="bar-row" data-tip="${esc(r.tip||(r.label+': '+fmt(r.v)))}"><div class="bar-l">${r.dot?`<i class="dot" style="background:${r.dot}"></i>`:''}${esc(r.label)}</div><div class="bar-track"><div class="bar" style="width:${r.v>0?Math.max(.6,r.v/max*100).toFixed(1):0}%;background:${r.color||color}"></div></div><div class="bar-v">${fmt(r.v)}${r.sub?` <span class="muted small">${esc(r.sub)}</span>`:''}</div></div>`).join('')}</div>`;
+  return `<div class="bars">${rows.map(r=>`<div class="bar-row" ${r.act?`data-act="${r.act}" data-v="${esc(r.av)}"`:''} data-tip="${esc(r.tip||(r.label+': '+fmt(r.v)))}"><div class="bar-l">${r.dot?`<i class="dot" style="background:${r.dot}"></i>`:''}${esc(r.label)}</div><div class="bar-track"><div class="bar" style="width:${r.v>0?Math.max(.6,r.v/max*100).toFixed(1):0}%;background:${r.color||color}"></div></div><div class="bar-v">${fmt(r.v)}${r.sub?` <span class="muted small">${esc(r.sub)}</span>`:''}</div></div>`).join('')}</div>`;
 }
+function kpiX(l,v,s,extra){return `<div class="kpi"><div class="kpi-l">${l}</div><div class="kpi-v">${v}</div><div class="kpi-s">${s||'&nbsp;'}</div>${extra?`<div class="kpi-x">${extra}</div>`:''}</div>`;}
 function renderPanel(){
   const ps=filtered(), open=ps.filter(isOpen), Y=String(new Date().getFullYear());
   const won=ps.filter(p=>stageOf(p).type==='won'), lost=ps.filter(p=>stageOf(p).type==='lost');
@@ -503,18 +549,34 @@ function renderPanel(){
   const overdue=acts.filter(a=>a.due&&a.due<today());
   const noAct=open.filter(p=>!nextAct(p));
   const rate=(wonY.length+lostY.length)?Math.round(wonY.length/(wonY.length+lostY.length)*100)+' %':'—';
-  const byStage=stages().filter(s=>s.type==='open').map(s=>{const it=open.filter(p=>p.stage===s.id);return {label:s.name,v:sum(it,toCLP),sub:`(${it.length})`,tip:`${s.name}: ${money(sum(it,toCLP))} · ponderado ${money(sum(it,weighted))} · ${it.length} proyecto(s)`};});
+  const X=probMin(), T=kwpThr(), hot=open.filter(p=>probOf(p)>=X);
+  const row=(l,list)=>`<span>${l}</span><span><b>${mshort(sum(list,toCLP))}</b> (${list.length})</span>`;
+  const seg=list=>{const b=list.filter(big),sm=list.filter(small),nk=list.filter(p=>!(+p.kwp>0));
+    return row('Carterizados',list.filter(isCart))+row('No carterizados',list.filter(p=>!isCart(p)))+'<span class="sep"></span>'+row(`≥ ${nf2.format(T)} kWp`,b)+row(`&lt; ${nf2.format(T)} kWp`,sm)+(nk.length?row('Sin potencia',nk):'');};
+  const avg=list=>{const k=list.filter(p=>+p.kwp>0);return k.length?sum(k,p=>+p.kwp)/k.length:0;};
+  const withK=open.filter(p=>+p.kwp>0);
+  const arow=(l,list)=>`<span>${l}</span><span><b>${list.length?nf2.format(Math.round(avg(list)*10)/10)+' kWp':'—'}</b> (${list.length})</span>`;
+  const avgTxt=arow(`≥ ${nf2.format(T)} kWp`,open.filter(big))+arow(`&lt; ${nf2.format(T)} kWp`,open.filter(small))+'<span class="sep"></span>'+arow('Carterizados',withK.filter(isCart))+arow('No carterizados',withK.filter(p=>!isCart(p)));
+  const byStage=stages().filter(s=>s.type==='open').map(s=>{const it=open.filter(p=>p.stage===s.id);return {label:s.name,v:sum(it,toCLP),sub:`(${it.length})`,tip:`${s.name}: ${money(sum(it,toCLP))} · ${it.length} proyecto(s)`};});
   const byLine=lines().map(l=>{const it=open.filter(p=>p.line===l.id);return {label:l.name,v:sum(it,toCLP),dot:l.color,color:l.color,sub:`(${it.length})`,tip:`${l.name}: ${money(sum(it,toCLP))} · ${it.length} proyecto(s)`};}).filter(r=>r.v>0||r.sub!=='(0)');
   const oc={};ps.forEach(p=>{const o=p.origin||'Sin origen';(oc[o]=oc[o]||{n:0,open:0,won:0,v:0});oc[o].n++;if(isOpen(p)){oc[o].open++;oc[o].v+=toCLP(p);}if(stageOf(p).type==='won')oc[o].won++;});
-  const byOrigin=Object.entries(oc).sort((a,b)=>b[1].n-a[1].n).map(([k,x])=>({label:k,v:x.n,sub:`(${x.open} ab.)`,tip:`${k}: ${x.n} proyecto(s) · ${x.open} abiertos (${mshort(x.v)}) · ${x.won} ganados`}));
-  const reasons={};lost.forEach(p=>{const r=(p.lostReason||'Sin motivo').split(':')[0];reasons[r]=(reasons[r]||0)+1;});
+  const byOrigin=Object.entries(oc).sort((a,b)=>b[1].n-a[1].n).map(([k,x])=>({label:(originCart(k)?'':'○ ')+k,v:x.n,sub:`(${x.open} ab.)`,tip:`${k} (${originCart(k)?'carterizado':'no carterizado'}): ${x.n} proyecto(s) · ${x.open} abiertos (${mshort(x.v)}) · ${x.won} ganados`}));
+  const rbars=(list,k,color)=>{const c={};list.forEach(p=>{const r=reasonKey(p,k);c[r]=(c[r]||0)+1;});return bars(Object.entries(c).sort((a,b)=>b[1]-a[1]).map(([n,v])=>({label:n,v,act:'pickReason',av:k+':'+n,tip:`${n}: ${v} proyecto(s) · clic para filtrar`})),{fmt:n=>String(n),color});};
   const upcoming=open.filter(p=>p.closeDate&&p.closeDate<=addDays(today(),60)).sort((a,b)=>a.closeDate.localeCompare(b.closeDate)).slice(0,8);
-  const team=users().map(u=>{const o=open.filter(p=>p.owner===u.id);return `<tr data-act="filterOwner" data-v="${u.id}"><td><span style="display:inline-flex;gap:8px;align-items:center">${avatar(u)}${esc(u.name)}</span></td><td class="num">${o.length}</td><td class="num">${mshort(sum(o,toCLP))}</td><td class="num">${mshort(sum(o,weighted))}</td><td class="num">${mshort(sum(wonY.filter(p=>p.owner===u.id),toCLP))}</td><td class="num">${(()=>{const n=overdue.filter(a=>a.owner===u.id).length;return n?`<span class="pill bad">⚠ ${n}</span>`:'0';})()}</td></tr>`;}).join('');
+  const team=users().map(u=>{const o=open.filter(p=>p.owner===u.id), h=hot.filter(p=>p.owner===u.id);return `<tr data-act="filterOwner" data-v="${u.id}"><td><span style="display:inline-flex;gap:8px;align-items:center">${avatar(u)}${esc(u.name)}</span></td><td class="num">${o.length}</td><td class="num">${mshort(sum(o,toCLP))}</td><td class="num">${mshort(sum(h,toCLP))} <span class="muted small">(${h.length})</span></td><td class="num">${mshort(sum(wonY.filter(p=>p.owner===u.id),toCLP))}</td><td class="num">${(()=>{const n=overdue.filter(a=>a.owner===u.id).length;return n?`<span class="pill bad">⚠ ${n}</span>`:'0';})()}</td></tr>`;}).join('');
+  const nNon=allOrigins().filter(o=>!originCart(o)).length;
   return `${sinceBar(ps)}
+  <div class="pbar note"><label>Probabilidad mínima <input type="number" id="pmin" min="0" max="100" value="${X}"> %</label>
+    <label>Umbral de potencia <input type="text" inputmode="decimal" id="kthr" value="${nf2.format(T)}"> kWp</label>
+    <button class="btn sm" data-act="originsModal">⚙ Orígenes carterizados <span class="muted small">(${nNon} no carterizados)</span></button>
+    ${ui.reason?`<span class="chg">Motivo: ${esc(ui.reason.split(':').slice(1).join(':'))} <button class="icon-btn" data-act="clearReason" title="Quitar">✕</button></span>`:''}</div>
+  <div class="kpis k4">
+    ${kpiX('Pipeline abierto',mshort(sum(open,toCLP)),`${open.length} proyecto(s) abiertos`,seg(open))}
+    ${kpiX(`Prob. de cierre ≥ ${X} %`,mshort(sum(hot,toCLP)),`${hot.length} proyecto(s)`,seg(hot))}
+    ${kpiX(`Ganado ${Y}`,mshort(sum(wonY,toCLP)),`${wonY.length} proyecto(s)`,seg(wonY))}
+    ${kpiX('Potencia promedio (abiertos)',withK.length?nf2.format(Math.round(avg(open)*10)/10)+' kWp':'—',`${withK.length} proyectos abiertos con potencia`,avgTxt)}
+  </div>
   <div class="kpis">
-    ${kpi('Pipeline abierto',mshort(sum(open,toCLP)),`${open.length} proyecto(s) abiertos`)}
-    ${kpi('Pronóstico ponderado',mshort(sum(open,weighted)),'valor × probabilidad')}
-    ${kpi(`Ganado ${Y}`,mshort(sum(wonY,toCLP)),`${wonY.length} proyecto(s)`)}
     ${kpi(`Tasa de cierre ${Y}`,rate,`${wonY.length} ganados · ${lostY.length} perdidos`)}
     ${kpi('Actividades vencidas',overdue.length?`<span style="color:var(--bad)">⚠ ${overdue.length}</span>`:'0',`${acts.length} pendientes en total`)}
     ${kpi('Sin próxima actividad',noAct.length?`<span style="color:var(--warn)">${noAct.length}</span>`:'0','proyectos abiertos sin seguimiento')}
@@ -522,10 +584,11 @@ function renderPanel(){
   <div class="grid2">
     <div class="box"><h3>Pipeline abierto por etapa (CLP)</h3>${bars(byStage)}</div>
     <div class="box"><h3>Pipeline abierto por línea de negocio (CLP)</h3>${bars(byLine)}</div>
-    <div class="box" style="grid-column:1/-1"><h3>Equipo</h3><div class="tbl-wrap" style="border:0"><table><thead><tr><th>Responsable</th><th class="num">Abiertos</th><th class="num">Pipeline</th><th class="num">Ponderado</th><th class="num">Ganado ${Y}</th><th class="num">Act. vencidas</th></tr></thead><tbody>${team}</tbody></table></div></div>
+    <div class="box" style="grid-column:1/-1"><h3>Equipo</h3><div class="tbl-wrap" style="border:0"><table><thead><tr><th>Responsable</th><th class="num">Abiertos</th><th class="num">Pipeline</th><th class="num">Prob. ≥ ${X} %</th><th class="num">Ganado ${Y}</th><th class="num">Act. vencidas</th></tr></thead><tbody>${team}</tbody></table></div></div>
     <div class="box"><h3>Cierres estimados próximos 60 días</h3>${upcoming.length?upcoming.map(p=>`<div class="list-row" data-act="open" data-id="${p.id}"><div style="flex:1;min-width:0"><div style="font-weight:600">${esc(p.title)}</div><div class="muted small">${esc(accOf(p.accountId)?.name||'Sin cliente')} · ${esc(stageOf(p).name)}</div></div><div style="text-align:right"><div class="money">${mshort(toCLP(p))}</div><div class="small ${p.closeDate<today()?'':'muted'}" ${p.closeDate<today()?'style="color:var(--bad)"':''}>${p.closeDate<today()?'⚠ ':''}${fdate(p.closeDate)}</div></div>${avatar(userOf(p.owner))}</div>`).join(''):'<div class="muted small">Nada en los próximos 60 días.</div>'}</div>
-    <div class="box"><h3>Proyectos por origen</h3>${bars(byOrigin,{fmt:n=>String(n)})}</div>
-    <div class="box"><h3>Motivos de pérdida</h3>${bars(Object.entries(reasons).sort((a,b)=>b[1]-a[1]).map(([k,v])=>({label:k,v,tip:`${k}: ${v} proyecto(s)`})),{fmt:n=>String(n),color:'var(--text-3)'})}</div>
+    <div class="box"><h3>Proyectos por origen <span class="muted small">(○ = no carterizado)</span></h3>${bars(byOrigin,{fmt:n=>String(n)})}</div>
+    <div class="box"><h3>Motivos de pérdida <span class="muted small">(clic para filtrar)</span></h3>${rbars(lost,'lost','var(--bad)')}</div>
+    <div class="box"><h3>Motivos de ganado <span class="muted small">(clic para filtrar)</span></h3>${rbars(won,'won','var(--ok)')}</div>
   </div>`;
 }
 
@@ -536,7 +599,8 @@ function card(p){
     ${ui.since?`<div>${changeBadge(p)}</div>`:''}<div class="card-t">${esc(p.title)}</div>
     ${a&&a.name.trim().toLowerCase()!==p.title.trim().toLowerCase()?`<div class="card-a">${esc(a.name)}</div>`:''}
     <div class="card-row">${toCLP(p)?`<span class="money">${mshort(toCLP(p))}</span>`:'<span class="muted small">Sin monto</span>'}${p.currency!=='CLP'&&p.value?`<span class="muted small">${nf2.format(p.value)} ${p.currency}</span>`:''}${p.kwp?`<span class="muted small">· ${fkwp(p.kwp)}</span>`:''}<span class="grow"></span>${stars(p.priority)}</div>
-    <div class="card-row">${chip(l)}${p.origin?`<span class="chip" title="Origen">↳ ${esc(p.origin)}</span>`:''}</div>
+    <div class="card-row">${chip(l)}${p.origin?`<span class="chip" title="Origen${isCart(p)?' carterizado':' no carterizado'}">↳ ${esc(p.origin)}${isCart(p)?'':' ○'}</span>`:''}</div>
+    ${['lost','won'].includes(stageOf(p).type)?`<div class="card-row"><span class="pill small ${stageOf(p).type==='won'?'ok':'bad'}" title="Motivo">${esc(reasonKey(p,stageOf(p).type))}</span></div>`:''}
     <div class="card-row">${na?dueBadge(na):(isOpen(p)?'<span class="pill warn small" title="Sin próxima actividad planificada">⚠ Sin actividad</span>':'')}${ck.length?`<span class="pill small" title="Checklist">☑ ${done}/${ck.length}</span>`:''}<span class="grow"></span>${avatar(u)}</div>
   </div>`;
 }
@@ -694,6 +758,13 @@ function renderSettings(){
   <div class="set-sec"><h3>Etapas del pipeline</h3><p class="help">El orden define las columnas. La probabilidad por defecto se usa en el pronóstico ponderado (cada proyecto puede sobrescribirla).</p>${sRows}
     <div class="addrow"><input type="text" id="newStage" placeholder="Nueva etapa"><button class="btn" data-act="addStage">+ Agregar</button></div></div>
 
+  <div class="set-sec"><h3>Motivos de cierre</h3><p class="help">Listas que aparecen al mover un proyecto a Perdido o Ganado. También se pueden agregar motivos nuevos desde esa ventana.</p>
+    <div class="grid2">${['lost','won'].map(k=>`<div><h4 style="margin:0 0 6px">${k==='won'?'Motivos de ganado':'Motivos de pérdida'}</h4>${reasonList(k).map(r=>`<div class="rowed"><span class="name">${esc(r)}</span><button class="icon-btn" data-act="delReasonS" data-v="${esc(k+':'+r)}" title="Quitar de la lista">🗑</button></div>`).join('')}
+      <div class="addrow"><input type="text" id="nr-${k}" placeholder="Nuevo motivo"><button class="btn" data-act="addReasonS" data-v="${k}">+ Agregar</button></div></div>`).join('')}</div></div>
+
+  <div class="set-sec"><h3>Orígenes carterizados</h3><p class="help">Define qué orígenes son carterizados (se usan para separar el Panel). Hoy hay ${allOrigins().filter(o=>!originCart(o)).length} no carterizados: ${esc(allOrigins().filter(o=>!originCart(o)).join(', ')||'—')}.</p>
+    <button class="btn" data-act="originsModal">⚙ Editar orígenes carterizados</button></div>
+
   <div class="set-sec"><h3>Líneas de negocio</h3><p class="help">Sirven para clasificar y filtrar proyectos.</p>${lRows}
     <div class="addrow"><input type="text" id="newLine" placeholder="Nueva línea"><button class="btn" data-act="addLine">+ Agregar</button></div></div>
 
@@ -729,7 +800,7 @@ function renderDrawer(){
       <label class="fld"><span>Contacto</span><select data-pf="contactId" ${a?'':'disabled'}><option value="">—</option>${cs.map(c=>`<option value="${c.id}" ${c.id===p.contactId?'selected':''}>${esc(c.name)}${c.role?' · '+esc(c.role):''}</option>`).join('')}${a?'<option value="__new">+ Nuevo contacto…</option>':''}</select></label>
       <label class="fld"><span>Responsable</span><select data-pf="owner">${userOpts(p.owner,'—')}</select></label>
       <label class="fld"><span>Línea de negocio</span><select data-pf="line">${lineOpts(p.line,'—')}</select></label>
-      <label class="fld"><span>Origen</span><input type="text" data-pf="origin" list="dl-origin" value="${esc(p.origin||'')}" placeholder="Ej: Prospección, Web Pyme…"></label>
+      <label class="fld"><span>Origen ${p.origin?`<span class="muted">(${isCart(p)?'carterizado':'no carterizado'})</span>`:''}</span><input type="text" data-pf="origin" list="dl-origin" value="${esc(p.origin||'')}" placeholder="Ej: Prospección, Web Pyme…"></label>
       <label class="fld"><span>Potencia (kWp)</span><input type="text" inputmode="decimal" data-pf="kwp" value="${p.kwp?nf2.format(p.kwp):''}" placeholder="—"></label>
       <label class="fld"><span>Valor</span><div style="display:flex;gap:6px"><input type="text" inputmode="decimal" data-pf="value" value="${nf2.format(p.value||0)}" style="flex:1;min-width:0"><select data-pf="currency" style="width:78px">${curOpts(p.currency)}</select></div></label>
       <label class="fld"><span>Probabilidad % <span class="muted">(etapa: ${s.prob}%)</span></span><input type="number" min="0" max="100" data-pf="prob" value="${p.prob??''}" placeholder="${s.prob}"></label>
@@ -739,7 +810,7 @@ function renderDrawer(){
     <datalist id="dl-origin">${origins().map(o=>`<option value="${esc(o)}">`).join('')}</datalist>
     ${contactCard(p)}
     <div class="note" style="margin-top:10px">Equivale a <b>${money(toCLP(p))}</b>${isOpen(p)?` · ponderado <b>${money(weighted(p))}</b>`:''}${p.closedAt?` · cerrado el ${fdate(p.closedAt)}`:''}</div>
-    ${s.type==='lost'?`<label class="fld" style="margin-top:10px"><span>Motivo de pérdida</span><input type="text" data-pf="lostReason" value="${esc(p.lostReason||'')}"></label>`:''}
+    ${['lost','won'].includes(s.type)?`<div class="ccard" style="display:flex;gap:8px;align-items:center"><span class="muted small">${s.type==='won'?'Motivo de ganado':'Motivo de pérdida'}:</span><b>${esc(p[reasonField(s.type)]||'Sin motivo')}</b><span class="grow"></span><button class="btn sm" data-act="editReason">✎ Cambiar motivo</button></div>`:''}
     <label class="fld" style="margin-top:10px"><span>Etiquetas (separadas por coma)</span><input type="text" data-pf="tags" value="${esc((p.tags||[]).join(', '))}" placeholder="cliente libre, licitación, …"></label>
     <label class="fld" style="margin-top:10px"><span>Descripción</span><textarea data-pf="description" rows="3">${esc(p.description||'')}</textarea></label>
 
@@ -786,11 +857,15 @@ function setPF(p,f,v){
 function moveStage(p,sid){
   if(p.stage===sid)return;
   const from=stageOf(p), to=find(S().stages,sid);if(!to)return;
-  p.stage=sid;p.closedAt=to.type==='open'?null:today();
-  if(to.type!=='lost')p.lostReason=p.lostReason||'';
-  log(p,`movió de «${from.name}» a «${to.name}»`);touch(p);commit();
-  if(to.type==='lost')lostModal(p);
-  if(to.type==='won')toast('¡Proyecto ganado! 🎉');
+  const apply=reason=>{
+    p.stage=sid;p.closedAt=to.type==='open'?null:today();
+    log(p,`movió de «${from.name}» a «${to.name}»`);
+    if(reason!==undefined){p[reasonField(to.type)]=reason;log(p,`registró motivo de ${to.type==='won'?'ganado':'pérdida'}: ${reason}`);}
+    touch(p);commit();
+    if(to.type==='won')toast('¡Proyecto ganado! 🎉');
+  };
+  if(to.type==='lost'||to.type==='won'){reasonModal(p,to.type,apply);render();return;}
+  apply();
 }
 
 /* ---------- modales ---------- */
@@ -813,7 +888,7 @@ function projectModal(preset={}){
     ${F('Cliente existente',`<select name="accountId">${accOpts(preset.acc||'',false)}</select>`)}
     ${F('…o nuevo cliente','<input type="text" name="newAcc" placeholder="Nombre de la empresa">')}
     ${F('Línea de negocio',`<select name="line">${lineOpts(preset.line||ui.line||lines()[0]?.id)}</select>`)}
-    ${F('Origen',`<input type="text" name="origin" list="dl-origin-new" placeholder="Ej: Prospección, Web Pyme…"><datalist id="dl-origin-new">${origins().map(o=>`<option value="${esc(o)}">`).join('')}</datalist>`)}
+    ${F('Origen',`<input type="text" name="origin" list="dl-origin-new" placeholder="Ej: Prospección, Web Pyme…"><datalist id="dl-origin-new">${allOrigins().map(o=>`<option value="${esc(o)}">`).join('')}</datalist><label class="chk small" style="margin-top:4px"><input type="checkbox" name="cart" checked> Origen carterizado</label>`)}
     ${F('Responsable',`<select name="owner">${userOpts(me)}</select>`)}
     ${F('Etapa',`<select name="stage">${stageOpts(preset.stage||stages()[0]?.id)}</select>`)}
     ${F('Valor','<input type="text" name="value" inputmode="decimal" placeholder="0">')}
@@ -830,8 +905,11 @@ function projectModal(preset={}){
     if(d.cName&&d.cName.trim()){const c=touch({id:uid(),accountId,name:d.cName.trim(),role:'',email:(d.cEmail||'').trim(),phone:(d.cPhone||'').trim(),createdAt:now()});db.contacts.push(c);contactId=c.id;}
     const st=find(S().stages,d.stage);
     const p=touch({id:uid(),title:d.title.trim(),accountId,contactId,stage:d.stage,value:parseNum(d.value),currency:d.currency,prob:null,owner:d.owner,line:d.line,origin:(d.origin||'').trim(),kwp:parseNum(d.kwp)||null,closeDate:d.closeDate,priority:0,tags:[],description:'',lostReason:'',closedAt:st&&st.type!=='open'?today():null,checklist:[],notes:[],createdAt:now()});
+    const o=(d.origin||'').trim();if(o&&originCart(o)!==!!d.cart){setOriginCart(o,!!d.cart);touch(S());}
     log(p,'creó el proyecto');db.projects.push(p);ui.open=p.id;commit();
+    if(st&&(st.type==='lost'||st.type==='won'))setTimeout(()=>reasonModal(p,st.type,r=>{p[reasonField(st.type)]=r;log(p,`registró motivo de ${st.type==='won'?'ganado':'pérdida'}: ${r}`);touch(p);commit();}),60);
   }});
+  setTimeout(()=>{const i=$('#mform [name=origin]'),c=$('#mform [name=cart]');if(i&&c)i.addEventListener('input',()=>{if(i.value.trim())c.checked=originCart(i.value);});},40);
 }
 function accountModal(acc,cb){
   modal({title:acc?'Editar cliente':'Nuevo cliente',body:`<div class="form-grid">
@@ -870,9 +948,21 @@ function activityModal(a,projectId){
     commit();
   }});
 }
-function lostModal(p){
-  modal({title:'¿Por qué se perdió?',ok:'Guardar motivo',body:`${F('Motivo',`<select name="r">${LOST_REASONS.map(r=>`<option>${r}</option>`).join('')}</select>`)}${F('Detalle (opcional)','<input type="text" name="d" placeholder="Ej: competidor ofreció 12% menos">')}`,
-    onOk:d=>{p.lostReason=d.r+(d.d?': '+d.d:'');log(p,`registró motivo de pérdida: ${p.lostReason}`);touch(p);commit();}});
+function reasonModal(p,kind,onDone){
+  const cur=String(p[reasonField(kind)]||''), base=cur.split(':')[0].trim(), det=cur.includes(':')?cur.slice(cur.indexOf(':')+1).trim():'';
+  modal({title:kind==='won'?`¿Por qué se ganó «${p.title}»?`:`¿Por qué se perdió «${p.title}»?`,ok:'Guardar motivo',body:`
+    ${F('Motivo',`<select name="r">${reasonList(kind).map(r=>`<option ${r===base?'selected':''}>${esc(r)}</option>`).join('')}</select>`)}
+    ${F('…o agrega un motivo nuevo (queda en la lista para todos)','<input type="text" name="nr" placeholder="Ej: Cliente se cambió de ubicación">')}
+    ${F('Detalle (opcional)',`<input type="text" name="d" value="${esc(det)}" placeholder="${kind==='won'?'Ej: valoró el leasing a 5 años':'Ej: competidor ofreció 12% menos'}">`)}`,
+    onOk:d=>{let r=(d.nr||'').trim();if(r){setReason(kind,r,false);}else r=d.r;if(!r)return false;onDone(r+(d.d&&d.d.trim()?': '+d.d.trim():''));}});
+}
+function originsModal(){
+  const os=allOrigins(), cnt={};live(db.projects).forEach(p=>{if(p.origin)cnt[p.origin]=(cnt[p.origin]||0)+1;});
+  modal({title:'Orígenes carterizados',ok:'Guardar',body:`<p class="muted small" style="margin:0">Marca los orígenes que son <b>carterizados</b>. Los desmarcados cuentan como <b>no carterizados</b> en el Panel. Se guarda para todo el equipo.</p>
+    <div class="olist">${os.map((o,i)=>`<label><input type="checkbox" name="o${i}" ${originCart(o)?'checked':''}> <span class="grow">${esc(o)}</span><span class="muted small">${cnt[o]||0} proy.</span></label>`).join('')||'<span class="muted">Aún no hay orígenes.</span>'}</div>
+    ${F('Agregar origen nuevo','<input type="text" name="newO" placeholder="Nombre del origen">')}
+    <label class="chk"><input type="checkbox" name="newCart" checked> El origen nuevo es carterizado</label>`,
+    onOk:d=>{os.forEach((o,i)=>{const c=!!d['o'+i];if(c!==originCart(o))setOriginCart(o,c);});if((d.newO||'').trim())setOriginCart(d.newO.trim(),!!d.newCart);touch(S());commit();}});
 }
 function whoModal(){
   modal({title:'¿Quién eres?',ok:'Continuar',body:`<p class="muted" style="margin:0">Así el CRM registra quién hace cada cambio. Se guarda solo en este navegador.</p>
@@ -915,6 +1005,12 @@ const ACT={
   async delContact(el){const c=find(db.contacts,el.dataset.id);if(!c||!await confirmBox(`¿Eliminar a ${c.name}?`))return;c.deleted=true;touch(c);commit();},
   mclose(){closeModal();},
   clearSince(){ui.since='';render();},
+  clearReason(){ui.reason='';render();},
+  pickReason(el){ui.reason=ui.reason===el.dataset.v?'':el.dataset.v;render();},
+  originsModal(){originsModal();},
+  editReason(){const p=projOf(ui.open);if(!p)return;const k=stageOf(p).type;if(!['lost','won'].includes(k))return;reasonModal(p,k,r=>{p[reasonField(k)]=r;log(p,`cambió el motivo de ${k==='won'?'ganado':'pérdida'} a: ${r}`);touch(p);commit();});},
+  addReasonS(el){const k=el.dataset.v, i=$('#nr-'+k);if(!i||!i.value.trim())return;setReason(k,i.value.trim(),false);touch(S());commit();},
+  delReasonS(el){const [k,...n]=el.dataset.v.split(':');setReason(k,n.join(':'),true);touch(S());commit();},
   goSync(){ui.view='ajustes';ui.open=null;render();setTimeout(()=>$('#sec-sync')?.scrollIntoView({behavior:'smooth'}),50);},
   addUser(){const i=$('#newUser');if(!i.value.trim())return;S().users.push(touch({id:uid(),name:i.value.trim(),color:PALETTE[live(S().users).length%PALETTE.length]}));commit();},
   addStage(){const i=$('#newStage');if(!i.value.trim())return;const st=stages();const firstClosed=st.findIndex(s=>s.type!=='open');const order=firstClosed>=0?st[firstClosed].order-0.5:st.length;
@@ -935,9 +1031,9 @@ const ACT={
     for(const k of ['projects','accounts','contacts','activities'])live(db[k]).forEach(r=>{r.deleted=true;touch(r);});ui.open=null;commit();toast('Datos vaciados');}
 };
 function exportCsv(){
-  const head=['Proyecto','Cliente','Etapa','Línea','Origen','Responsable','Contacto','Teléfono','Email','Potencia kWp','Valor','Moneda','Valor CLP','Probabilidad %','Ponderado CLP','Cierre estimado','Próxima actividad','Fecha próx. actividad','Motivo pérdida','Etiquetas'];
+  const head=['Proyecto','Cliente','Etapa','Línea','Origen','Responsable','Contacto','Teléfono','Email','Potencia kWp','Valor','Moneda','Valor CLP','Probabilidad %','Ponderado CLP','Cierre estimado','Próxima actividad','Fecha próx. actividad','Motivo pérdida','Motivo ganado','Carterizado','Etiquetas'];
   const q=v=>{v=String(v??'');return /[;"\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
-  const rows=filtered().map(p=>{const n=nextAct(p);const c=contactOf(p.contactId);return [p.title,accOf(p.accountId)?.name||'',stageOf(p).name,lineOf(p.line)?.name||'',p.origin||'',userName(p.owner),c?.name||'',c?.phone||'',c?.email||'',String(p.kwp||'').replace('.',','),String(p.value||0).replace('.',','),p.currency,Math.round(toCLP(p)),probOf(p),Math.round(weighted(p)),p.closeDate||'',n?.title||'',n?.due||'',p.lostReason||'',(p.tags||[]).join(', ')];});
+  const rows=filtered().map(p=>{const n=nextAct(p);const c=contactOf(p.contactId);return [p.title,accOf(p.accountId)?.name||'',stageOf(p).name,lineOf(p.line)?.name||'',p.origin||'',userName(p.owner),c?.name||'',c?.phone||'',c?.email||'',String(p.kwp||'').replace('.',','),String(p.value||0).replace('.',','),p.currency,Math.round(toCLP(p)),probOf(p),Math.round(weighted(p)),p.closeDate||'',n?.title||'',n?.due||'',p.lostReason||'',p.wonReason||'',p.origin?(isCart(p)?'Sí':'No'):'',(p.tags||[]).join(', ')];});
   download(`crm-proyectos-${today()}.csv`,'﻿'+[head,...rows].map(r=>r.map(q).join(';')).join('\r\n'),'text/csv;charset=utf-8');
 }
 
@@ -987,7 +1083,7 @@ function mergeDb(a,b){
   for(const k of new Set([...Object.keys(a),...Object.keys(b)])){if(KNOWN.includes(k))continue;const x=a[k],y=b[k];
     extra[k]=(Array.isArray(x)||Array.isArray(y))?mergeColl(Array.isArray(x)?x:[],Array.isArray(y)?y:[]):(x!==undefined?x:y);}
   return {...extra,version:1,
-    settings:{...sw,users:mergeColl(sa.users,sb.users),stages:mergeColl(sa.stages,sb.stages),lines:mergeColl(sa.lines,sb.lines)},
+    settings:{...sw,users:mergeColl(sa.users,sb.users),stages:mergeColl(sa.stages,sb.stages),lines:mergeColl(sa.lines,sb.lines),origins:mergeColl(sa.origins,sb.origins),reasons:mergeColl(sa.reasons,sb.reasons)},
     projects:mergeColl(a.projects,b.projects,(w,o)=>({...w,notes:mergeColl(w.notes,o.notes),checklist:mergeColl(w.checklist,o.checklist)})),
     accounts:mergeColl(a.accounts,b.accounts),contacts:mergeColl(a.contacts,b.contacts),activities:mergeColl(a.activities,b.activities)};
 }
@@ -1065,6 +1161,9 @@ function wire(){
     if(t.id==='fowner'){ui.owner=t.value;render();return;}
     if(t.id==='fline'){ui.line=t.value;render();return;}
     if(t.id==='forigin'){ui.origin=t.value;render();return;}
+    if(t.id==='freason'){ui.reason=t.value;if(t.value&&ui.view==='pipeline')ui.showClosed=true;render();return;}
+    if(t.id==='pmin'){ui.probMin=Math.max(0,Math.min(100,+t.value||0));render();return;}
+    if(t.id==='kthr'){ui.kwpThr=Math.max(0,parseNum(t.value));render();return;}
     if(t.id==='fsince'){ui.since=t.value;render();return;}
     if(t.id==='fsincemode'){ui.sinceMode=t.value;render();return;}
     if(t.id==='fclosed'){ui.showClosed=t.checked;render();return;}
