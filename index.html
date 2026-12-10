@@ -306,6 +306,7 @@ function baseSettings(){
   return {name:'CRM Nuevos Negocios',uf:40000,usd:950,users,stages,lines,updatedAt:t};
 }
 function oldStamp(o){if(Array.isArray(o))o.forEach(oldStamp);else if(o&&typeof o==='object'){if('updatedAt' in o)o.updatedAt=1;Object.values(o).forEach(oldStamp);}return o;}
+function nextUserColor(){const used=new Set(live((db&&db.settings&&db.settings.users)||[]).map(u=>String(u.color||'').toLowerCase()));return PALETTE.find(c=>!used.has(c.toLowerCase()))||PALETTE[live(db.settings.users).length%PALETTE.length];}
 function blankDb(settings){return {version:1,settings:settings||baseSettings(),projects:[],accounts:[],contacts:[],activities:[]};}
 function demoDb(){
   const db=blankDb(), t=now(), T=today(), day=864e5;
@@ -968,7 +969,7 @@ function whoModal(){
   modal({title:'¿Quién eres?',ok:'Continuar',body:`<p class="muted" style="margin:0">Así el CRM registra quién hace cada cambio. Se guarda solo en este navegador.</p>
     ${F('Selecciona tu nombre',`<select name="u"><option value="">—</option>${userOpts(me)}</select>`)}
     ${F('…o agrégate al equipo','<input type="text" name="n" placeholder="Tu nombre">')}`,
-    onOk:d=>{if(d.n&&d.n.trim()){const u=touch({id:uid(),name:d.n.trim(),color:PALETTE[live(S().users).length%PALETTE.length]});S().users.push(u);me=u.id;}else if(d.u)me=d.u;else return false;ls.set(MEKEY,me);commit();}});
+    onOk:d=>{if(d.n&&d.n.trim()){const u=touch({id:uid(),name:d.n.trim(),color:nextUserColor()});S().users.push(u);me=u.id;}else if(d.u)me=d.u;else return false;ls.set(MEKEY,me);commit();}});
 }
 
 /* ---------- acciones ---------- */
@@ -1012,7 +1013,7 @@ const ACT={
   addReasonS(el){const k=el.dataset.v, i=$('#nr-'+k);if(!i||!i.value.trim())return;setReason(k,i.value.trim(),false);touch(S());commit();},
   delReasonS(el){const [k,...n]=el.dataset.v.split(':');setReason(k,n.join(':'),true);touch(S());commit();},
   goSync(){ui.view='ajustes';ui.open=null;render();setTimeout(()=>$('#sec-sync')?.scrollIntoView({behavior:'smooth'}),50);},
-  addUser(){const i=$('#newUser');if(!i.value.trim())return;S().users.push(touch({id:uid(),name:i.value.trim(),color:PALETTE[live(S().users).length%PALETTE.length]}));commit();},
+  addUser(){const i=$('#newUser');if(!i.value.trim())return;S().users.push(touch({id:uid(),name:i.value.trim(),color:nextUserColor()}));commit();},
   addStage(){const i=$('#newStage');if(!i.value.trim())return;const st=stages();const firstClosed=st.findIndex(s=>s.type!=='open');const order=firstClosed>=0?st[firstClosed].order-0.5:st.length;
     S().stages.push(touch({id:uid(),name:i.value.trim(),prob:50,type:'open',order}));stages().forEach((s,k)=>{if(s.order!==k){s.order=k;touch(s);}});commit();},
   addLine(){const i=$('#newLine');if(!i.value.trim())return;S().lines.push(touch({id:uid(),name:i.value.trim(),color:PALETTE[live(S().lines).length%PALETTE.length],order:lines().length}));commit();},
